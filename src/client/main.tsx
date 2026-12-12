@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   ArrowRight,
+  Blocks,
   BookOpen,
   ChevronRight,
   Coffee,
@@ -124,6 +125,9 @@ function Brand() {
   );
 }
 
+const pluginPage = /^\/plugins(\/|$)/.test(location.pathname);
+const PluginMarket = React.lazy(() => import('./PluginMarket'));
+
 function App() {
   const { member, setMember } = useMember();
   const [authOpen, setAuthOpen] = useState(false);
@@ -175,7 +179,7 @@ function App() {
   }, [input]);
 
   useEffect(() => {
-    if (slug !== null) return;
+    if (pluginPage || slug !== null) return;
     let live = true;
     setLoading(true);
     setError('');
@@ -240,7 +244,7 @@ function App() {
   }
 
   function select(id: string) {
-    if (slug !== null) {
+    if (pluginPage || slug !== null) {
       location.href = id === 'all' ? '/' : '/?category=' + encodeURIComponent(id);
       return;
     }
@@ -256,7 +260,7 @@ function App() {
   }
 
   const active = categories.find(c => c.id === category);
-  const activeIdx = category === 'all' ? 0 : Math.max(0, categories.findIndex(c => c.id === category) + 1);
+  const activeIdx = pluginPage ? categories.length + 1 : category === 'all' ? 0 : Math.max(0, categories.findIndex(c => c.id === category) + 1);
   const rows = items; // sorted and paginated consistently by the server
   const headingTitle = active ? active.name : '弄文社区';
   const headingIntro = boardIntros[category] || active?.description || boardIntros.all;
@@ -273,7 +277,7 @@ function App() {
         <nav aria-label="社区板块" style={{ '--active-idx': activeIdx } as React.CSSProperties}>
           <span className="nav-indicator" aria-hidden="true" />
           <button
-            className={'navitem ' + (category === 'all' && slug === null ? 'active' : '')}
+            className={'navitem ' + (category === 'all' && !pluginPage && slug === null ? 'active' : '')}
             onClick={() => select('all')}
           >
             <Compass /> 社区广场
@@ -281,13 +285,14 @@ function App() {
           {categories.map(c => (
             <button
               key={c.id}
-              className={'navitem ' + (category === c.id && slug === null ? 'active' : '')}
+              className={'navitem ' + (category === c.id && !pluginPage && slug === null ? 'active' : '')}
               onClick={() => select(c.id)}
             >
               {glyphs[c.id] || <MessageCircle />}
               {c.name}
             </button>
           ))}
+          <a className={'navitem' + (pluginPage ? ' active' : '')} href="/plugins"><Blocks /> 插件市场</a>
         </nav>
         <div className="sidebar-bottom">
           <section className="invite">
@@ -325,7 +330,7 @@ function App() {
             <div className="breadcrumb">
               <a href="/">弄文社区</a>
               <ChevronRight />
-              <b>{slug !== null ? detail?.categoryName || '帖子详情' : active?.name || '广场'}</b>
+              <b>{pluginPage ? '插件市场' : slug !== null ? detail?.categoryName || '帖子详情' : active?.name || '广场'}</b>
             </div>
           </div>
           <div className="top-actions">
@@ -360,7 +365,11 @@ function App() {
         </header>
 
         <main className="content">
-          {slug === null ? (
+          {pluginPage ? (
+            <React.Suspense fallback={<p>正在加载插件市场…</p>}>
+              <PluginMarket key={member?.id ?? 'guest'} member={member} login={() => setAuthOpen(true)} />
+            </React.Suspense>
+          ) : slug === null ? (
             <>
               <section className="board-header">
                 <div className="board-header-copy">

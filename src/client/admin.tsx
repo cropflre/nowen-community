@@ -50,7 +50,7 @@ export function AdminPanel(){
   }catch(e){setError(e instanceof Error?e.message:'操作失败')}finally{setBusy(false)}
  }
  const manageable=role==='admin';
- return <div className="admin-page"><header className="admin-top"><a href="/">← 返回社区</a><strong>NOWEN · 管理中心</strong><span>仅管理成员可访问</span></header><main className="admin-main">
+ return <div className="admin-page"><header className="admin-top"><a href="/">← 返回社区</a><strong>NOWEN · 管理中心</strong>{role==='admin'&&<a href="/plugins/review">插件审核 →</a>}<span>仅管理成员可访问</span></header><main className="admin-main">
  {role===null?<p>正在验证管理权限…</p>:(role!=='admin'&&role!=='moderator')?<section className="admin-empty"><h1>无访问权限</h1><p>当前账号不是社区管理员或版主。</p><a href="/">返回社区广场</a></section>:<>
   <div className="admin-heading"><div><small>COMMUNITY CONTROL</small><h1>社区管理中心</h1><p>内容审核、举报、帖子与用户管理，所有操作均保留审计记录。</p></div><button onClick={()=>refresh(active,contentStatus)}>刷新列表</button></div>
   <div className="admin-kpis">{([['topic','topics'],['reply','replies'],['reports','reports'],['uploads','uploads']] as const).map(([kind,key])=><button key={kind} onClick={()=>setActive(kind)} className={kind===active?'active':''}><small>{names[kind]}</small><b>{counts[key]}</b></button>)}</div>

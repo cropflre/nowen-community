@@ -116,7 +116,26 @@ export const requestLimits = sqliteTable('request_limits', {
 
 export const notifications = sqliteTable('notifications',{
  id:text('id').primaryKey(),userId:text('user_id').notNull().references(()=>users.id),
- kind:text('kind',{enum:['topic_published','reply_approved','best_answer']}).notNull(),
+ kind:text('kind',{enum:['topic_published','reply_approved','best_answer','plugin_review']}).notNull(),
  targetId:text('target_id').notNull(),dedupeKey:text('dedupe_key').notNull().unique(),
  readAt:integer('read_at'),createdAt:integer('created_at').notNull().default(now),
 },t=>[index('notifications_user_idx').on(t.userId,t.readAt,t.createdAt)]);
+
+export const pluginSubmissions = sqliteTable('plugin_submissions', {
+  id: text('id').primaryKey(),
+  authorId: text('author_id').notNull().references(() => users.id),
+  pluginId: text('plugin_id').notNull(),
+  version: text('version').notNull(),
+  metadata: text('metadata').notNull(),
+  digest: text('digest').notNull(),
+  status: text('status', {enum:['draft','pending','returned','rejected','publishing','published','superseded','removing','removed']}).notNull(),
+  reason: text('reason').notNull().default(''),
+  attempts: integer('attempts').notNull().default(0),
+  createdAt: integer('created_at').notNull().default(now),
+  updatedAt: integer('updated_at').notNull().default(now),
+}, t => [
+  uniqueIndex('plugin_in_review').on(t.pluginId).where(sql`status IN ('pending','publishing','removing')`),
+  uniqueIndex('plugin_released').on(t.pluginId,t.version).where(sql`status IN ('publishing','published','superseded','removing','removed')`),
+  index('plugin_owner').on(t.authorId,t.updatedAt),
+  index('plugin_queue').on(t.status,t.updatedAt),
+]);

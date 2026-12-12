@@ -143,7 +143,7 @@ mod.post('/admin/topics/:id/manage',async c=>{
 
 // Private R2. Never accept SVG/HTML, never expose the bucket on r2.dev.
 const mimeTypes:{[key:string]:string}={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'};
-function detectMime(bytes:Uint8Array):string|null{
+export function detectMime(bytes:Uint8Array):string|null{
  if(bytes.length>=8&&bytes.slice(0,8).every((v,i)=>v===[137,80,78,71,13,10,26,10][i]))return 'image/png';
  if(bytes.length>=3&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255)return 'image/jpeg';
  if(bytes.length>=12&&String.fromCharCode(...bytes.slice(0,4))==='RIFF'&&String.fromCharCode(...bytes.slice(8,12))==='WEBP')return 'image/webp';

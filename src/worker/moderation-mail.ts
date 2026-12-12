@@ -1,6 +1,6 @@
 import type { CommunityBindings } from './security';
 
-type PendingContent = 'topic' | 'reply';
+type PendingContent = 'topic' | 'reply' | 'plugin';
 type Mailbox = { address: string; authorizationCode: string };
 type SmtpSocket = {
   readable: ReadableStream<Uint8Array>;
@@ -25,7 +25,7 @@ function base64(value: string) {
 }
 
 function formatReminder(address: string, kind: PendingContent) {
-  const label = kind === 'topic' ? '帖子' : '回复';
+  const label = kind === 'topic' ? '帖子' : kind === 'plugin' ? '插件' : '回复';
   const subject = base64('弄文社区有新' + label + '待审核');
   const body = base64('弄文社区收到一条需要审核的' + label + '。\r\n\r\n登录管理中心处理：https://community.nowen.cn/admin\r\n');
   return [

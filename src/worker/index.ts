@@ -4,6 +4,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import { categories, topics, users } from '../db/schema';
 import { seoTopicHtml } from './seo';
 import { getActor, type CommunityBindings } from './security';
+import {pluginRoutes,registryRoutes} from './plugins';
 import memberRoutes from './members';
 import moderationRoutes from './moderation';
 import notificationRoutes from './notifications';
@@ -114,6 +115,8 @@ app.get('/t/:slug', async c => {
 });
 
 // Phase 2: invitation-only member workflows. Every mutation validates Origin and session.
+app.route('/api/registry',registryRoutes);
+app.route('/api/v1/plugins',pluginRoutes);
 app.route('/api/v1',memberRoutes);
 app.route('/api/v1',moderationRoutes);
 app.route('/api/v1',notificationRoutes);

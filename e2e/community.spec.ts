@@ -1,3 +1,4 @@
+import {strToU8,zipSync} from 'fflate';
 import {test,expect} from '@playwright/test';
 test('community home, themes and responsive navigation',async({page,isMobile})=>{
  await page.goto('/');
@@ -53,6 +54,23 @@ test('open registration, draft autosave and pending-only submission',async({page
  expect(me.ok()).toBeTruthy();
  const json=await me.json();
  expect(json.items.some((item:{status:string;title:string})=>item.title==='我的第一篇弄文社区话题'&&item.status==='pending')).toBeTruthy();
+ // 复用已登录的社区成员，不额外消耗注册限流额度。
+ await page.goto('/plugins/submit');
+ const manifest={id:'example.editor',name:'段落整理助手',version:'1.0.0',apiVersion:2,runtime:'sandbox-js',license:'MIT',
+   main:'index.js',actions:[{id:'format',name:'整理'}],permissions:[]};
+ const bytes=zipSync({'demo/manifest.json':strToU8(JSON.stringify(manifest)),'demo/index.js':strToU8('throw Error("不执行")'),'demo/README.md':strToU8('整理空白段落')});
+ await page.getByLabel('选择插件').setInputFiles({name:'demo.zip',mimeType:'application/zip',buffer:Buffer.from(bytes)});
+ await expect(page.getByLabel('插件介绍')).toHaveValue('整理空白段落');
+ await page.getByRole('button',{name:'保存草稿'}).click();
+ await page.getByText('继续编辑').click();
+ await page.getByRole('checkbox').check();
+ await page.getByRole('button',{name:'提交审核'}).click();
+ await expect(page.locator('.plugin-card')).toContainText('待审核');
+ const pending=(await (await page.request.get('/api/v1/plugins?scope=mine')).json()).items;
+ expect(pending).toHaveLength(1);
+ expect((await page.request.get('/api/v1/plugins?scope=review')).status()).toBe(403);
+ expect((await (await page.request.get('/api/v1/plugins?plugin='+pending[0].pluginId)).json()).items).toHaveLength(0);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 test('resolution filters and bookmarks entry are present for members',async({page})=>{
  await page.goto('/');
