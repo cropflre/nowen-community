@@ -1,4 +1,5 @@
 import React,{useCallback,useEffect,useState} from 'react';
+import {StoragePanel} from './StoragePanel';
 import {friendlyError} from './errors';
 type ReviewType='topic'|'reply'|'reports'|'uploads'|'content'|'users';
 type Item={id:string;slug?:string;categoryId?:string;topicSlug?:string;title?:string;topicTitle?:string;content?:string;author?:string;username?:string;displayName?:string;role?:string;state?:string;status?:string;pinned?:number;createdAt:number;reason?:string;reporter?:string;type?:string;targetId?:string;targetPreview?:string;contentType?:string;sizeBytes?:number};
@@ -53,6 +54,7 @@ export function AdminPanel(){
  return <div className="admin-page"><header className="admin-top"><a href="/">← 返回社区</a><strong>NOWEN · 管理中心</strong>{role==='admin'&&<a href="/plugins/review">插件审核 →</a>}<span>仅管理成员可访问</span></header><main className="admin-main">
  {role===null?<p>正在验证管理权限…</p>:(role!=='admin'&&role!=='moderator')?<section className="admin-empty"><h1>无访问权限</h1><p>当前账号不是社区管理员或版主。</p><a href="/">返回社区广场</a></section>:<>
   <div className="admin-heading"><div><small>COMMUNITY CONTROL</small><h1>社区管理中心</h1><p>内容审核、举报、帖子与用户管理，所有操作均保留审计记录。</p></div><button onClick={()=>refresh(active,contentStatus)}>刷新列表</button></div>
+  {manageable&&<StoragePanel/>}
   <div className="admin-kpis">{([['topic','topics'],['reply','replies'],['reports','reports'],['uploads','uploads']] as const).map(([kind,key])=><button key={kind} onClick={()=>setActive(kind)} className={kind===active?'active':''}><small>{names[kind]}</small><b>{counts[key]}</b></button>)}</div>
   <nav className="admin-tabs" aria-label="管理模块"><button className={active==='content'?'active':''} onClick={()=>setActive('content')}>帖子管理</button>{manageable&&<button className={active==='users'?'active':''} onClick={()=>setActive('users')}>用户管理</button>}</nav>
   <section className="admin-panel"><div className="admin-list-title"><h2>{names[active]}</h2>{active==='content'?<select aria-label="帖子状态" value={contentStatus} onChange={e=>setContentStatus(e.target.value as 'published'|'hidden')}><option value="published">已发布</option><option value="hidden">已隐藏</option></select>:<small>最多显示 {active==='users'?100:60} 条</small>}</div>

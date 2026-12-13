@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import { denyCrossSite,getActor,parseBody,rateLimit,randomId,seconds,stringField,type CommunityBindings } from './security';
 import { verifyTurnstile,turnstileRequired } from './turnstile';
 
+import {fetchStored,storeUpload,uploadFile} from './storage';
+
 const mod=new Hono<{Bindings:CommunityBindings}>();
 // Admin actions, reports and uploads use the same CSRF rules as member mutations.
 mod.use('*',async(c,next)=>{
@@ -169,20 +171,20 @@ mod.post('/uploads',async c=>{
  if(!total||(length!==null&&total!==length)||detectMime(bytes)!==declared)return c.json({error:'INVALID_FILE_SIGNATURE'},415);
  if(!c.env.MEDIA)return c.json({error:'STORAGE_UNAVAILABLE'},503);
  const id=randomId(),key='pending/'+user.id+'/'+id+'.'+mimeTypes[declared];
- await c.env.MEDIA.put(key,bytes,{httpMetadata:{contentType:declared,cacheControl:'private, no-store'}});
- try{
-  await c.env.DB.prepare("INSERT INTO uploads(id,user_id,object_key,content_type,size_bytes,state,created_at) VALUES(?,?,?,?,?,'pending',?)").bind(id,user.id,key,declared,bytes.byteLength,seconds()).run();
- }catch{await c.env.MEDIA.delete(key);return c.json({error:'UPLOAD_FAILED'},500);}
+ const failure=await storeUpload(c,user.id,id,'image',[await uploadFile('image',bytes)],[
+  c.env.DB.prepare("INSERT INTO uploads(id,user_id,object_key,content_type,size_bytes,state,created_at) VALUES(?,?,?,?,?,'pending',?)").bind(id,user.id,key,declared,bytes.byteLength,seconds())
+ ]);
+ if(failure)return failure;
  return c.json({id,state:'pending'},201);
 });
 mod.get('/media/:id',async c=>{
  const user=await getActor(c);
- const row=await c.env.DB.prepare('SELECT user_id AS userId,object_key AS objectKey,content_type AS contentType,state FROM uploads WHERE id=?').bind(c.req.param('id')).first<{userId:string;objectKey:string;contentType:string;state:string}>();
+ const row=await c.env.DB.prepare('SELECT user_id AS userId,content_type AS contentType,state FROM uploads WHERE id=?').bind(c.req.param('id')).first<{userId:string;contentType:string;state:string}>();
  if(!row||row.state==='deleted')return c.json({error:'NOT_FOUND'},404);
  if(row.state!=='approved'&&(!user||(user.id!==row.userId&&user.role==='member')))return c.json({error:'NOT_FOUND'},404);
  if(!c.env.MEDIA)return c.json({error:'STORAGE_UNAVAILABLE'},503);
- const object=await c.env.MEDIA.get(row.objectKey);
- if(!object)return c.json({error:'NOT_FOUND'},404);
+ const object=await fetchStored(c,c.req.param('id'),'image');
+ if(!object.ok)return object;
  return new Response(object.body,{headers:{'Content-Type':row.contentType,'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; sandbox",'Content-Disposition':'inline'}});
 });
 mod.get('/admin/uploads',async c=>{

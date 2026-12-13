@@ -16,8 +16,13 @@ import { verifyTurnstile } from './turnstile';
 import { detectMime } from './moderation';
 import { notifyModeration } from './moderation-mail';
 
+import { fetchStored, storeUpload, uploadFile } from './storage';
+
 type Env = { Bindings: CommunityBindings };
 type Row = Pick<Submission, 'id' | 'version' | 'digest' | 'status' | 'attempts' | 'reason'> & {
+  archived_at: number | null;
+  storage_state?: string;
+  expires_at?: number | null;
   author_id: string;
   plugin_id: string;
   metadata: string;
@@ -25,7 +30,12 @@ type Row = Pick<Submission, 'id' | 'version' | 'digest' | 'status' | 'attempts' 
 export const pluginRoutes = new Hono<Env>();
 export const registryRoutes = new Hono<Env>();
 const publicStates = ['published', 'removing'];
-const key = (id: string, file: string) => 'plugins/' + id + '/' + file;
+const archiveUrl = (row: Row, file: string) => {
+  const type = JSON.parse(row.metadata).images[Number(file)];
+  const asset =
+    file === 'package' ? row.plugin_id + '-' + row.version + '.nowen-plugin' : 'screen-' + file + '.' + type.split('/')[1];
+  return 'https://github.com/cropflre/nowen-plugin-registry/releases/download/plugin-' + row.id + '/' + asset;
+};
 const summary = (row: Row, privateView: boolean): Submission => ({
   ...JSON.parse(row.metadata),
   id: row.id,
@@ -33,6 +43,9 @@ const summary = (row: Row, privateView: boolean): Submission => ({
   version: row.version,
   status: row.status,
   digest: row.digest,
+  archived: !!row.archived_at,
+  expired: !row.archived_at && row.storage_state === 'closed',
+  expiresAt: privateView ? row.expires_at : undefined,
   ...(privateView ? { reason: row.reason, attempts: row.attempts } : { warnings: [] }),
 });
 
@@ -53,7 +66,8 @@ pluginRoutes.get('/', async (c) => {
   if (id) args.push(id);
   const page = Math.max(0, Math.min(10000, Number.parseInt(c.req.query('page') || '0', 10) || 0));
   const { results } = await c.env.DB.prepare(
-    'SELECT * FROM plugin_submissions WHERE ' +
+    `SELECT p.*,coalesce((SELECT state FROM storage_batches WHERE id=p.id),'closed') storage_state,
+       (SELECT expires_at FROM storage_batches WHERE id=p.id) expires_at FROM plugin_submissions p WHERE ` +
       filter +
       (submission ? ' AND id=?' : id ? ' AND plugin_id=?' : '') +
       (scope === 'review' ? " ORDER BY status='pending' DESC, updated_at DESC,id" : ' ORDER BY updated_at DESC,id') +
@@ -77,9 +91,21 @@ pluginRoutes.get('/:id/:file', async (c) => {
       (user?.role === 'admin' && row.status !== 'draft') ||
       (publicStates.includes(row.status) && file !== 'original'));
   if (!visible || !['package', 'original', '0', '1', '2'].includes(file)) return c.notFound();
-  const object = await c.env.MEDIA.get(key(id, file));
-  if (!object) return c.notFound();
   const image = JSON.parse(row.metadata).images[Number(file)];
+  if (file !== 'package' && file !== 'original' && !image) return c.notFound();
+  if (row.archived_at && file !== 'original') {
+    const remote = archiveUrl(row, file);
+    if (file === 'package' && c.req.query('preview') === '1' && user?.role === 'admin') {
+      const res = await fetch(remote, { signal: AbortSignal.timeout(12000) });
+      if (!res.ok) return c.json({ error: '无法获取归档包' }, 502);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if ((await uploadFile('package', bytes)).digest !== row.digest) return c.json({ error: '归档包校验失败' }, 502);
+      return new Response(bytes, { headers: { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment' } });
+    }
+    return c.redirect(remote);
+  }
+  const object = await fetchStored(c, id, file);
+  if (!object.ok) return object;
   return new Response(object.body, {
     headers: {
       'Content-Type': image || 'application/octet-stream',
@@ -141,23 +167,19 @@ pluginRoutes.post('/', bodyLimit({ maxSize: 11 * 1024 * 1024, onError: (c) => c.
   )
     return c.json({ error: '该插件正在处理，或版本号没有高于已发布版本' }, 409);
   const images: string[] = [];
-  const files: [string, Uint8Array][] = [
-    ['original', original],
-    ['package', artifact.bytes],
-  ];
+  const files = [await uploadFile('original', original), await uploadFile('package', artifact.bytes)];
   for (const image of form.getAll('image')) {
-    if (images.length === 3 || !(image instanceof File) || image.size > 2097152)
-      return c.json({ error: '最多 3 张截图，每张不超过 2 MB' }, 400);
+    if (images.length === 3 || !(image instanceof File) || image.size > 300000)
+      return c.json({ error: '最多 3 张截图，每张不超过 300 KB' }, 400);
     const data = new Uint8Array(await image.arrayBuffer());
     const type = detectMime(data);
     if (!type) return c.json({ error: '截图请使用 PNG、JPEG 或 WebP' }, 400);
-    files.push([String(images.length), data]);
+    files.push(await uploadFile(String(images.length), data));
     images.push(type);
   }
   const id = randomId();
-  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', artifact.bytes.slice())), (b) =>
-    b.toString(16).padStart(2, '0'),
-  ).join('');
+  const digest = files[1].digest;
+  const imageDigests = files.slice(2).map((f) => f.digest);
   const metadata = JSON.stringify({
     name,
     description,
@@ -169,40 +191,26 @@ pluginRoutes.post('/', bodyLimit({ maxSize: 11 * 1024 * 1024, onError: (c) => c.
     hosts: input.hosts,
     warnings: input.warnings,
     images,
+    imageDigests,
   });
   const status = draft ? 'draft' : 'pending';
-  const stored: string[] = [];
-  try {
-    for (const [file, data] of files) {
-      await c.env.MEDIA.put(key(id, file), data);
-      stored.push(key(id, file));
-    }
-    const db = c.env.DB;
-    const insert = db
-      .prepare(
-        'INSERT OR IGNORE INTO plugin_submissions(id,author_id,plugin_id,version,metadata,digest,status) VALUES(?,?,?,?,?,?,?)',
-      )
-      .bind(id, user.id, pluginId, version, metadata, digest, status);
-    const draftId = String(form.get('draftId') || '');
-    const [result, replaced] = await db.batch([
-      insert,
+  const db = c.env.DB;
+  const draftId = String(form.get('draftId') || '');
+  const failure = await storeUpload(
+    c,
+    user.id,
+    id,
+    status,
+    files,
+    [
       db
-        .prepare("DELETE FROM plugin_submissions WHERE changes()=1 AND id=? AND author_id=? AND status='draft'")
-        .bind(draftId, user.id),
-    ]);
-    if (replaced.meta.changes) {
-      c.executionCtx.waitUntil(c.env.MEDIA.delete(['package', 'original', '0', '1', '2'].map((file) => key(draftId, file))));
-    }
-    if (!result.meta.changes) {
-      await c.env.MEDIA.delete(stored);
-      return c.json({ error: '该版本已提交，请刷新列表' }, 409);
-    }
-  } catch {
-    // 提交响应可能丢失，只清理能确认没有记录的对象。
-    if (!(await c.env.DB.prepare('SELECT id FROM plugin_submissions WHERE id=?').bind(id).first()))
-      await c.env.MEDIA.delete(stored);
-    return c.json({ error: '保存失败，请先刷新我的插件核对状态' }, 503);
-  }
+        .prepare('INSERT INTO plugin_submissions(id,author_id,plugin_id,version,metadata,digest,status) VALUES(?,?,?,?,?,?,?)')
+        .bind(id, user.id, pluginId, version, metadata, digest, status),
+      db.prepare("DELETE FROM plugin_submissions WHERE id=? AND author_id=? AND status='draft'").bind(draftId, user.id),
+    ],
+    draftId,
+  );
+  if (failure) return failure;
   if (!draft && c.env.MODERATION_QQ_SMTP) c.executionCtx.waitUntil(notifyModeration(c.env, 'plugin'));
   return c.json({ id, status }, 201);
 });
@@ -261,12 +269,13 @@ registryRoutes.get('/next', async (c) => {
   ).first<Row>();
   return c.json({ job: row ? summary(row, true) : null });
 });
-registryRoutes.get('/:id/package', async (c) => {
+registryRoutes.get('/:id/:file', async (c) => {
   const id = c.req.param('id');
   const row = await c.env.DB.prepare("SELECT id FROM plugin_submissions WHERE id=? AND status='publishing'").bind(id).first();
   if (!row) return c.notFound();
-  const object = await c.env.MEDIA.get(key(id, 'package'));
-  return object ? new Response(object.body) : c.notFound();
+  const file = c.req.param('file');
+  if (!['package', '0', '1', '2'].includes(file)) return c.notFound();
+  return fetchStored(c, id, file);
 });
 registryRoutes.post('/:id/result', async (c) => {
   const body = await parseBody(c, 2000);
@@ -292,10 +301,13 @@ registryRoutes.post('/:id/result', async (c) => {
         ? 'published'
         : 'removed'
       : body.status;
+  const archive = status === 'published' && body.verified === true;
   const change = await c.env.DB.prepare(
-    'UPDATE plugin_submissions SET status=?,attempts=?,updated_at=?,reason=COALESCE(?,reason) WHERE id=? AND digest=? AND status=? AND attempts=?',
+    `UPDATE plugin_submissions SET archived_at=CASE WHEN json_type(metadata,'$.imageDigests')='array' THEN COALESCE(?,archived_at) ELSE archived_at END,
+    status=?,attempts=?,updated_at=?,reason=COALESCE(?,reason) WHERE id=? AND digest=? AND status=? AND attempts=?`,
   )
     .bind(
+      archive ? seconds() : null,
       status,
       body.result === 'failed' ? Number(body.attempts) + 1 : 0,
       seconds(),

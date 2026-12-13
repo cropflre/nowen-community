@@ -7,7 +7,7 @@ notifications.use('*',async(c,next)=>{
 });
 notifications.get('/notifications',async c=>{
  const user=await getActor(c);if(!user)return c.json({error:'UNAUTHORIZED'},401);
- const {results}=await c.env.DB.prepare('SELECT n.id,n.kind,n.target_id AS targetId,n.read_at AS readAt,n.created_at AS createdAt,t.slug AS slug FROM notifications n LEFT JOIN topics t ON t.id=n.target_id WHERE n.user_id=? ORDER BY n.created_at DESC LIMIT 50').bind(user.id).all();
+ const {results}=await c.env.DB.prepare('SELECT n.id,n.kind,(n.dedupe_key LIKE \'expiry:%\') AS expiring,n.target_id AS targetId,n.read_at AS readAt,n.created_at AS createdAt,t.slug AS slug FROM notifications n LEFT JOIN topics t ON t.id=n.target_id WHERE n.user_id=? ORDER BY n.created_at DESC LIMIT 50').bind(user.id).all();
  return c.json({items:results});
 });
 notifications.post('/notifications/read-all',async c=>{

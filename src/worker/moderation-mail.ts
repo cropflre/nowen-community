@@ -1,6 +1,6 @@
 import type { CommunityBindings } from './security';
 
-type PendingContent = 'topic' | 'reply' | 'plugin';
+type PendingContent = 'topic' | 'reply' | 'plugin' | 'storage';
 type Mailbox = { address: string; authorizationCode: string };
 type SmtpSocket = {
   readable: ReadableStream<Uint8Array>;
@@ -26,8 +26,8 @@ function base64(value: string) {
 
 function formatReminder(address: string, kind: PendingContent) {
   const label = kind === 'topic' ? '帖子' : kind === 'plugin' ? '插件' : '回复';
-  const subject = base64('弄文社区有新' + label + '待审核');
-  const body = base64('弄文社区收到一条需要审核的' + label + '。\r\n\r\n登录管理中心处理：https://community.nowen.cn/admin\r\n');
+  const subject = base64(kind === 'storage' ? '弄文社区存储已达到 1 GB' : '弄文社区有新' + label + '待审核');
+  const body = base64(kind === 'storage' ? '社区文件占用达到 1 GB，请登录管理中心检查存储用量。\r\nhttps://community.nowen.cn/admin' : '弄文社区收到一条需要审核的' + label + '。\r\n\r\n登录管理中心处理：https://community.nowen.cn/admin\r\n');
   return [
     'From: ' + address,
     'To: ' + address,
@@ -116,6 +116,7 @@ export async function notifyModeration(env: CommunityBindings, kind: PendingCont
     void socket.closed.catch(() => {});
     await deliverModerationReminder(socket, mailbox, kind);
     console.info('community_moderation_mail_accepted', kind);
+    return true;
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     const reason = /^(?:invalid_moderation_mailbox|smtp_(?:\d{3}|disconnected|invalid_reply|reply_too_large|timeout))$/.test(message)

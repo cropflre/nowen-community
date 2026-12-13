@@ -51,6 +51,30 @@ function Permissions({ data, prior }: { data: Pick<Submission, 'permissions' | '
   );
 }
 
+async function screenshot(file: File) {
+  if (!['image/jpeg', 'image/webp', 'image/png'].includes(file.type) || file.size > 10 * 1024 * 1024)
+    throw new Error('请选择 10 MB 以内的 PNG、JPEG 或 WebP 截图');
+  if (file.size <= 300000) return file;
+  const bitmap = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    for (const width of [1920, 1440, 1080, 800, 540]) {
+      const ratio = Math.min(1, width / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
+      canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.83));
+      if (blob && blob.size <= 300000) return new File([blob], 'preview.jpg', { type: blob.type });
+    }
+    throw new Error('截图压缩失败，请选择更小的图片');
+  } finally {
+    bitmap.close();
+  }
+}
+
 function Composer({ author }: { author: string }) {
   const [file, setFile] = useState<File>();
   const [info, setInfo] = useState<ReturnType<typeof inspect>>();
@@ -121,7 +145,7 @@ function Composer({ author }: { author: string }) {
     setError('');
     const form = new FormData();
     form.append('file', file);
-    for (const image of images) form.append('image', image);
+
     for (const [key, value] of Object.entries({
       category,
       license,
@@ -132,6 +156,8 @@ function Composer({ author }: { author: string }) {
     }))
       form.append(key, value);
     try {
+      if (images.length > 3) throw new Error('最多选择 3 张截图');
+      for (const image of images) form.append('image', await screenshot(image));
       await request(endpoint, { method: 'POST', body: form, headers: { 'X-Turnstile-Token': token } });
       location.assign('/plugins/mine?success=' + (isDraft ? 'draft' : 'pending'));
     } catch (e) {
@@ -144,6 +170,8 @@ function Composer({ author }: { author: string }) {
     <section className="plugin-card">
       <h2>发布我的插件</h2>
       <p>上传自包含的 V2 脚本或零权限声明式插件。每次更新都会重新审核。</p>
+      <p>注册满 24 小时可投稿。每人最多存储 30 MiB，保留 3 份草稿和 2 份待审稿，每 24 小时最多投稿 3 次。</p>
+      <p>草稿和退回稿保留 7 天，待审稿保留 15 天，拒绝后保留 24 小时。上架归档 24 小时后清理原始文件，请自行保留源码。</p>
       <label
         className="plugin-drop"
         onDragOver={(e) => e.preventDefault()}
@@ -217,13 +245,20 @@ function Composer({ author }: { author: string }) {
             />
           </label>
           <label>
-            截图（选填，最多 3 张，每张 2 MB）
+            截图（最多 3 张，上传前自动压缩至每张 300 KB 以内）
             <input
               type="file"
               multiple
               accept="image/png,image/jpeg,image/webp"
               onChange={(e) => {
-                setImages(Array.from(e.target.files || []));
+                const selected = Array.from(e.target.files || []);
+                if (selected.length > 3) {
+                  setError('最多选择 3 张截图');
+                } else {
+                  setImages(selected);
+                  setError('');
+                  setConsent(false);
+                }
                 e.target.value = '';
               }}
             />
@@ -257,7 +292,7 @@ function Composer({ author }: { author: string }) {
 }
 
 async function sources(id: string) {
-  const bytes = new Uint8Array(await (await request(url(id, 'package'))).arrayBuffer());
+  const bytes = new Uint8Array(await (await request(url(id, 'package') + '?preview=1')).arrayBuffer());
   return Object.fromEntries(
     Object.entries(readFiles(bytes)).map(([name, data]) => {
       try {
@@ -347,36 +382,36 @@ function Review({ item, reload }: { item: Submission; reload: () => void }) {
               <pre>{source[filename] ?? '无此文件'}</pre>
             </div>
           </div>
-          {['pending', 'published'].includes(item.status) && (
-            <>
-              <textarea
-                aria-label="审核意见"
-                placeholder="退回、拒绝或下架时请说明原因"
-                maxLength={500}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-              />
-              <div className="plugin-actions">
-                {item.status === 'pending' ? (
-                  <>
-                    <button disabled={busy} onClick={() => act('reject')}>
-                      拒绝
-                    </button>
-                    <button disabled={busy} onClick={() => act('return')}>
-                      退回修改
-                    </button>
-                    <button disabled={busy} className="plugin-primary" onClick={() => act('approve')}>
-                      通过并上架
-                    </button>
-                  </>
-                ) : (
-                  <button disabled={busy} onClick={() => act('remove')}>
-                    紧急下架
-                  </button>
-                )}
-              </div>
-            </>
-          )}
+        </>
+      )}
+      {(item.status === 'published' || (item.status === 'pending' && source)) && (
+        <>
+          <textarea
+            aria-label="审核意见"
+            placeholder="退回、拒绝或下架时请说明原因"
+            maxLength={500}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          <div className="plugin-actions">
+            {item.status === 'pending' ? (
+              <>
+                <button disabled={busy} onClick={() => act('reject')}>
+                  拒绝
+                </button>
+                <button disabled={busy} onClick={() => act('return')}>
+                  退回修改
+                </button>
+                <button disabled={busy} className="plugin-primary" onClick={() => act('approve')}>
+                  通过并上架
+                </button>
+              </>
+            ) : (
+              <button disabled={busy} onClick={() => act('remove')}>
+                紧急下架
+              </button>
+            )}
+          </div>
         </>
       )}
       {error && <p role="alert">{error}</p>}
@@ -429,7 +464,7 @@ function Listing() {
             <h2>
               {item.name} <small>v{item.version}</small>
             </h2>
-            <strong>{statuses[item.status]}</strong>
+            <strong>{item.expired ? '已过期' : statuses[item.status]}</strong>
           </div>
           <p>
             {item.author} · {categories[item.category]} · {item.license || '待选择协议'} · {item.runtime}
@@ -437,21 +472,31 @@ function Listing() {
           {scope === 'review' && <p>插件 ID · {item.pluginId}</p>}
           <p style={{ whiteSpace: 'pre-wrap' }}>{item.description}</p>
           <div className="plugin-images">
-            {item.images.map((_, i) => (
-              <a key={i} href={url(item.id, i)} target="_blank" rel="noreferrer">
-                <img loading="lazy" alt={'预览 ' + (i + 1)} src={url(item.id, i)} />
-              </a>
-            ))}
+            {!item.expired &&
+              item.images.map((_, i) => (
+                <a key={i} href={url(item.id, i)} target="_blank" rel="noreferrer">
+                  <img loading="lazy" alt={'预览 ' + (i + 1)} src={url(item.id, i)} />
+                </a>
+              ))}
           </div>
           {scope !== 'review' && <Permissions data={item} />}
           {item.reason && <p className="plugin-warning">审核意见 · {item.reason}</p>}
           {!!item.attempts && <p className="plugin-warning">上次同步失败，等待自动重试（{item.attempts} 次）</p>}
-          {scope === 'review' ? (
+          {item.expiresAt && !item.expired && (
+            <p>
+              {item.archived ? '原始文件' : '临时文件'}保留至 {new Date(item.expiresAt * 1000).toLocaleString('zh-CN')}
+            </p>
+          )}
+          {item.expired ? (
+            <p>临时文件已清理，请重新上传。</p>
+          ) : scope === 'review' ? (
             <Review item={item} reload={() => setRev(rev + 1)} />
           ) : (
             <div className="plugin-actions">
               <a href={url(item.id, 'package')}>下载源码包</a>
-              {scope === 'mine' && <a href={url(item.id, 'original')}>下载原始文件</a>}
+              {scope === 'mine' && (!item.archived || (item.expiresAt || 0) * 1000 > Date.now()) && (
+                <a href={url(item.id, 'original')}>下载原始文件</a>
+              )}
               {scope === 'mine' && ['draft', 'returned'].includes(item.status) && (
                 <a className="plugin-primary" href={'/plugins/submit?edit=' + item.id}>
                   继续编辑

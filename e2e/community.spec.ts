@@ -1,3 +1,4 @@
+import {execFileSync} from 'node:child_process';
 import {strToU8,zipSync} from 'fflate';
 import {test,expect} from '@playwright/test';
 test('community home, themes and responsive navigation',async({page,isMobile})=>{
@@ -62,12 +63,31 @@ test('open registration, draft autosave and pending-only submission',async({page
  await page.getByLabel('选择插件').setInputFiles({name:'demo.zip',mimeType:'application/zip',buffer:Buffer.from(bytes)});
  await expect(page.getByLabel('插件介绍')).toHaveValue('整理空白段落');
  await page.getByRole('button',{name:'保存草稿'}).click();
+ await expect(page.getByRole('alert')).toContainText('注册满 24 小时');
+ // 只调整本次新建的本地测试用户，生产逻辑始终检查账号年龄。
+ execFileSync('node_modules/.bin/wrangler',['d1','execute','nowen-community-db','--local','--command',
+   "UPDATE users SET created_at=unixepoch()-172800 WHERE username='"+username+"'"]);
+ const screenshot=await page.evaluate(async()=>{
+   const canvas=document.createElement('canvas');
+   canvas.width=750;canvas.height=650;
+   const ctx=canvas.getContext('2d')!,pixels=ctx.createImageData(750,650);
+   for(let i=0;i<pixels.data.length;i+=65536)crypto.getRandomValues(pixels.data.subarray(i,i+65536));
+   ctx.putImageData(pixels,0,0);
+   return canvas.toDataURL('image/png').split(',')[1];
+ });
+ const buffer=Buffer.from(screenshot,'base64');
+ expect(buffer.length).toBeGreaterThan(300000);
+ await page.locator('input[type=file][multiple]').setInputFiles({name:'preview.png',mimeType:'image/png',buffer});
+ await page.getByRole('button',{name:'保存草稿'}).click();
  await page.getByText('继续编辑').click();
  await page.getByRole('checkbox').check();
  await page.getByRole('button',{name:'提交审核'}).click();
  await expect(page.locator('.plugin-card')).toContainText('待审核');
  const pending=(await (await page.request.get('/api/v1/plugins?scope=mine')).json()).items;
  expect(pending).toHaveLength(1);
+ const preview=await page.request.get('/api/v1/plugins/'+pending[0].id+'/0');
+ expect(preview.status()).toBe(200);
+ expect((await preview.body()).length).toBeLessThanOrEqual(300000);
  expect((await page.request.get('/api/v1/plugins?scope=review')).status()).toBe(403);
  expect((await (await page.request.get('/api/v1/plugins?plugin='+pending[0].pluginId)).json()).items).toHaveLength(0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

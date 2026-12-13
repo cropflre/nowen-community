@@ -131,6 +131,7 @@ export const pluginSubmissions = sqliteTable('plugin_submissions', {
   status: text('status', {enum:['draft','pending','returned','rejected','publishing','published','superseded','removing','removed']}).notNull(),
   reason: text('reason').notNull().default(''),
   attempts: integer('attempts').notNull().default(0),
+  archivedAt: integer('archived_at'),
   createdAt: integer('created_at').notNull().default(now),
   updatedAt: integer('updated_at').notNull().default(now),
 }, t => [
@@ -139,3 +140,52 @@ export const pluginSubmissions = sqliteTable('plugin_submissions', {
   index('plugin_owner').on(t.authorId,t.updatedAt),
   index('plugin_queue').on(t.status,t.updatedAt),
 ]);
+
+export const storageControl = sqliteTable('storage_control', {
+  id: integer('id').primaryKey(),
+  paused: integer('paused').notNull().default(0),
+  used: integer('used').notNull().default(0),
+  alerted: integer('alerted').notNull().default(0),
+  day: integer('day').notNull().default(0),
+  writes: integer('writes').notNull().default(0),
+  reads: integer('reads').notNull().default(0),
+});
+
+export const storageBatches = sqliteTable('storage_batches', {
+  id: text('id').primaryKey(),
+  owner: text('owner').notNull().references(() => users.id),
+  kind: text('kind').notNull(),
+  state: text('state').notNull().default('writing'),
+  ipHash: text('ip_hash'),
+  replaces: text('replaces'),
+  createdAt: integer('created_at').notNull().default(now),
+  expiresAt: integer('expires_at'),
+  remindedAt: integer('reminded_at'),
+}, t => [
+  index('storage_owner').on(t.owner,t.kind,t.createdAt),
+  index('storage_ip').on(t.ipHash,t.kind,t.createdAt),
+  index('storage_expiry').on(t.expiresAt),
+  uniqueIndex('storage_edit').on(t.replaces).where(sql`state='writing'`),
+  index('storage_closed').on(t.createdAt).where(sql`state='closed'`),
+  index('storage_ip_expiry').on(t.createdAt).where(sql`ip_hash IS NOT NULL`),
+]);
+
+export const storageFiles = sqliteTable('storage_files', {
+  objectKey: text('object_key').primaryKey(),
+  owner: text('owner').notNull().references(() => users.id),
+  digest: text('digest'),
+  bytes: integer('bytes').notNull(),
+  writer: text('writer'),
+  deleting: integer('deleting').notNull().default(0),
+}, t => [
+  uniqueIndex('storage_digest').on(t.owner,t.digest).where(sql`deleting=0`),
+  index('storage_usage').on(t.owner,t.bytes),
+  index('storage_deleting').on(t.deleting),
+  index('storage_writer').on(t.writer).where(sql`writer IS NOT NULL`),
+]);
+
+export const storageRefs = sqliteTable('storage_refs', {
+  batchId: text('batch_id').notNull().references(() => storageBatches.id),
+  name: text('name').notNull(),
+  objectKey: text('object_key').notNull().references(() => storageFiles.objectKey),
+}, t => [primaryKey({columns:[t.batchId,t.name]}),index('storage_ref_key').on(t.objectKey)]);

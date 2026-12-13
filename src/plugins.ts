@@ -46,6 +46,9 @@ export type Submission = {
   license: string;
   category: keyof typeof categories;
   images: string[];
+  archived?: boolean;
+  expired?: boolean;
+  expiresAt?: number;
   reason?: string;
   attempts?: number;
   digest: string;
@@ -186,7 +189,7 @@ export function pack(input: ReturnType<typeof inspect>, owner: string, category:
   const manifestBytes = strToU8(JSON.stringify(manifest, null, 2));
   check(manifestBytes.length <= 128 * 1024, '补全信息后的 manifest.json 超过 128 KB');
   const files = { ...input.files, 'manifest.json': manifestBytes };
-  const bytes = zipSync(files, { level: 0 });
+  const bytes = zipSync(files, { level: 0, mtime: new Date(2000,0,1) });
   check(bytes.byteLength <= maxArchive, '打包后超过 4 MB，请精简资源文件');
   return { manifest, bytes };
 }

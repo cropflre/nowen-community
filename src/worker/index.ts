@@ -5,6 +5,7 @@ import { categories, topics, users } from '../db/schema';
 import { seoTopicHtml } from './seo';
 import { getActor, type CommunityBindings } from './security';
 import {pluginRoutes,registryRoutes} from './plugins';
+import {maintainStorage,storageRoutes} from './storage';
 import memberRoutes from './members';
 import moderationRoutes from './moderation';
 import notificationRoutes from './notifications';
@@ -115,6 +116,7 @@ app.get('/t/:slug', async c => {
 });
 
 // Phase 2: invitation-only member workflows. Every mutation validates Origin and session.
+app.route('/api/v1/admin/storage',storageRoutes);
 app.route('/api/registry',registryRoutes);
 app.route('/api/v1/plugins',pluginRoutes);
 app.route('/api/v1',memberRoutes);
@@ -129,4 +131,9 @@ app.onError((error, c) => {
   return c.json({ error: 'internal_error' }, 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  async scheduled(_event: ScheduledController, env: CommunityBindings) {
+    await maintainStorage(env);
+  },
+};
